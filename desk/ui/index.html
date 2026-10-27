@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<title>Desk Control</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="titlebar pywebview-drag-region">
+    <div class="brand pywebview-drag-region">
+      <span class="dot" id="statusDot"></span>
+      <span class="title pywebview-drag-region">Desk Control</span>
+      <span class="device pywebview-drag-region" id="deviceName"></span>
+    </div>
+    <div class="window-buttons">
+      <button class="win-btn" id="btnMin" title="Kis méret">
+        <svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg>
+      </button>
+      <button class="win-btn" id="btnHide" title="Tálcára">
+        <svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main control view -->
+  <main id="viewControl" hidden>
+    <section class="hero">
+      <div class="posture" id="posture">—</div>
+      <div class="height"><span id="heightValue">––.–</span><span class="unit">cm</span></div>
+      <div class="status-line" id="statusLine">&nbsp;</div>
+      <div class="track" id="track">
+        <div class="track-fill" id="trackFill"></div>
+        <div class="track-tick sit" id="tickSit"></div>
+        <div class="track-tick stand" id="tickStand"></div>
+        <div class="track-knob" id="trackKnob"></div>
+      </div>
+    </section>
+
+    <section class="move">
+      <button class="hold-btn" id="btnUp" data-dir="up">
+        <svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>
+        <span>Fel</span>
+        <kbd>↑</kbd>
+      </button>
+      <button class="hold-btn" id="btnDown" data-dir="down">
+        <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+        <span>Le</span>
+        <kbd>↓</kbd>
+      </button>
+    </section>
+    <button class="stop-btn" id="btnStop" hidden>Megállítás <kbd>Space</kbd></button>
+
+    <section class="presets">
+      <div class="preset" data-preset="sit">
+        <button class="preset-go" data-preset="sit">
+          <span class="preset-label"><i class="swatch sit"></i>Ülő</span>
+          <span class="preset-value" id="presetSit">–</span>
+        </button>
+        <button class="preset-save" data-preset="sit" title="Jelenlegi magasság mentése ülőnek">
+          <svg viewBox="0 0 16 16"><path d="M4 2.5h6.5L13 5v8.5H3v-11z"/><path d="M5.5 2.5v3h4v-3M5.5 13.5V9h5v4.5"/></svg>
+        </button>
+        <kbd class="preset-key">1</kbd>
+      </div>
+      <div class="preset" data-preset="stand">
+        <button class="preset-go" data-preset="stand">
+          <span class="preset-label"><i class="swatch stand"></i>Álló</span>
+          <span class="preset-value" id="presetStand">–</span>
+        </button>
+        <button class="preset-save" data-preset="stand" title="Jelenlegi magasság mentése állónak">
+          <svg viewBox="0 0 16 16"><path d="M4 2.5h6.5L13 5v8.5H3v-11z"/><path d="M5.5 2.5v3h4v-3M5.5 13.5V9h5v4.5"/></svg>
+        </button>
+        <kbd class="preset-key">2</kbd>
+      </div>
+    </section>
+
+    <section class="card stats">
+      <div class="card-head">
+        <span>Ma</span>
+        <span class="mute" id="todayTotal">0 p</span>
+      </div>
+      <div class="split" id="todaySplit">
+        <div class="split-sit" id="splitSit"></div>
+        <div class="split-stand" id="splitStand"></div>
+      </div>
+      <div class="legend">
+        <span><i class="swatch sit"></i>Ülés <b id="todaySit">0 p</b></span>
+        <span><i class="swatch stand"></i>Állás <b id="todayStand">0 p</b> <em id="todayPct"></em></span>
+      </div>
+      <div class="week" id="week"></div>
+    </section>
+
+    <footer class="footer">
+      <label class="toggle">
+        <input type="checkbox" id="autostart">
+        <span class="switch"></span>
+        Indítás Windows-szal
+      </label>
+      <button class="link" id="btnDevice">Eszköz</button>
+    </footer>
+  </main>
+
+  <!-- Device setup view -->
+  <main id="viewSetup" hidden>
+    <section class="setup">
+      <h1>Asztal csatlakoztatása</h1>
+      <ol class="steps">
+        <li>Kapcsold be a gép Bluetooth-át.</li>
+        <li>Zárd be a LINAK telefonos <b>Desk Control</b> appját, mert az lefoglalja az asztalt.</li>
+        <li>Nyomj meg egy gombot a panelen, hogy felébredjen. Ha először párosítasz, tartsd nyomva a panel Bluetooth-gombját, amíg villogni nem kezd.</li>
+      </ol>
+      <button class="btn-primary" id="btnScan">Asztal keresése</button>
+      <div class="scan-list" id="scanList"></div>
+      <button class="link" id="btnBack" hidden>Vissza</button>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

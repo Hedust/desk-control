@@ -1,0 +1,34 @@
+"""Settings persisted as JSON in %APPDATA%\\LinakDesk."""
+
+import json
+import os
+from pathlib import Path
+
+DATA_DIR = Path(os.environ.get("APPDATA", Path.home())) / "LinakDesk"
+SETTINGS_FILE = DATA_DIR / "settings.json"
+
+DEFAULTS = {
+    "device_address": None,  # remembered desk (BLE MAC)
+    "device_name": None,
+    "base_height_mm": None,  # None = read from the desk; set it if the shown height is off
+    "presets": {"sit": 72.0, "stand": 110.0},  # cm
+    "stand_threshold_cm": 95.0,  # above this the desk counts as "standing"
+    "idle_minutes": 5,  # no keyboard/mouse input this long -> don't count time
+}
+
+
+def load() -> dict:
+    data = dict(DEFAULTS)
+    try:
+        data.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        pass
+    data["presets"] = {**DEFAULTS["presets"], **(data.get("presets") or {})}
+    return data
+
+
+def save(data: dict) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = SETTINGS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    tmp.replace(SETTINGS_FILE)
