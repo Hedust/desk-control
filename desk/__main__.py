@@ -18,6 +18,8 @@ def main() -> None:
 
     from .app import DeskApp, already_running
 
+    logging.info("Desk Control starting")
+
     if already_running():
         logging.info("already running, exiting")
         return

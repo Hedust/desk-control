@@ -33,4 +33,72 @@ def test_stats_only_counts_active_connected_short_gaps(tmp_path):
 
     t.save()
     reloaded = StatsTracker(tmp_path / "s.json")
-    assert reloaded.summary(2, today=d)[-1] == {"date": d.isoformat(), "sit": 5, "stand": 10}
+    assert reloaded.summary(2, today=d)[-1] == {"date": d.isoformat(), "sit": 5, "stand": 10, "walk": 0, "walk_m": 0, "steps": 0, "kcal": 0}
+
+
+def test_walk_totals_and_runs(tmp_path):
+    t = StatsTracker(tmp_path / "s.json")
+    d = date.today()
+    t.tick(0, "walk", True, d)
+    t.tick(10, "walk", True, d)  # walking blocks sit/stand; its time comes from the pad's counters
+    t.add_walk({"elapsed_s": 60, "distance_m": 40, "steps": 80, "kcal": 2.5}, d)
+    t.add_walk({"elapsed_s": 30, "distance_m": 20, "steps": 41, "kcal": 1.0}, d)
+    day = t.summary(1, today=d)[0]
+    assert (day["sit"], day["walk"], day["walk_m"], day["steps"], day["kcal"]) == (0, 90, 60, 121, 4)
+
+    # The same walk seen again after an app restart (start differs by a second) updates, not duplicates.
+    t.upsert_run({"start": f"{d}T09:00:00", "elapsed_s": 60, "steps": 80}, d)
+    t.upsert_run({"start": f"{d}T09:00:01", "elapsed_s": 90, "steps": 121}, d)
+    t.upsert_run({"start": f"{d}T11:30:00", "elapsed_s": 10, "steps": 9}, d)
+    assert [(r["start"][11:], r["steps"]) for r in t.runs(d)] == [("09:00:00", 121), ("11:30:00", 9)]
+
+
+def test_pad_vendor_protocol():
+    from desk import pad_protocol as pp
+
+    # Commands the URTM026 accepted on the real pad.
+    assert pp.HANDSHAKE == (bytes.fromhex("02510b03"), bytes.fromhex("0250030903"))
+    assert pp.START == (bytes.fromhex("0253010000000000000000000e03"), bytes.fromhex("0240021803"))
+    assert pp.STOP == bytes.fromhex("0253030c03")
+    assert pp.set_speed(2.0) == bytes.fromhex("02530214003303")
+
+    # Frames captured from the pad: idle, countdown, running, paused after a stop.
+    assert pp.parse_status(bytes.fromhex("0251000b03")) == {"state": pp.IDLE}
+    assert pp.parse_status(bytes.fromhex("025102030c03")) == {"state": pp.COUNTDOWN, "countdown": 3}
+    running = pp.parse_status(bytes.fromhex("0251031400280001000d002a00000000002d03"))
+    assert running == {"state": pp.RUNNING, "speed": 2.0, "elapsed_s": 40, "distance_m": 10, "kcal": 1.3, "steps": 42}
+    paused = pp.parse_status(bytes.fromhex("02510a0000500003001c006200000000008103"))
+    assert paused["state"] == pp.PAUSED and paused["steps"] == 98 and paused["distance_m"] == 30
+    assert pp.parse_status(bytes.fromhex("0251031400280001000d002a00000000002e03")) is None  # bad checksum
+    assert pp.parse_status(bytes.fromhex("0250030000183103")) is None  # handshake ack, not a status
+
+    assert pp.decode_speed_range(bytes.fromhex("6400580 20a00".replace(" ", ""))) == (1.0, 6.0, 0.1)
+    assert pp.clamp_speed(6.7, 1.0, 6.0, 0.1) == 6.0
+
+
+def test_pad_counts_increments_across_runs():
+    from desk import pad_protocol as pp
+    from desk.pad import PadController
+    from desk.settings import DEFAULTS
+
+    pad = PadController(dict(DEFAULTS), on_change=lambda s: None)
+    import time
+
+    time.sleep(0.3)
+    assert pad._loop.is_running()  # regression: a field once shadowed the thread target and nothing ran
+
+    def data_frame(state, speed, elapsed, dist10, kcal10, steps):
+        body = [state, *(round(speed * 10)).to_bytes(2, "little"), *elapsed.to_bytes(2, "little"),
+                *dist10.to_bytes(2, "little"), *kcal10.to_bytes(2, "little"), *steps.to_bytes(2, "little"), 0, 0, 0, 0]
+        return bytes([0x02, 0x51, *body, (sum(body) & 0xFF) ^ 0x5A, 0x03])
+
+    pad._on_frame(None, data_frame(pp.PAUSED, 0, 80, 3, 28, 98))  # old walk shown at connect: baseline only
+    pad._on_frame(None, data_frame(pp.RUNNING, 1.0, 1, 0, 0, 1))  # new run: counters restarted
+    pad._on_frame(None, data_frame(pp.RUNNING, 2.0, 61, 2, 20, 70))
+    delta, run = pad.consume()
+    assert delta == {"elapsed_s": 61, "distance_m": 20, "steps": 70, "kcal": 2.0}
+    assert (run["elapsed_s"], run["steps"], run["avg_kmh"]) == (61, 70, 1.5)
+
+    pad._on_frame(None, data_frame(pp.PAUSED, 0, 61, 2, 20, 70))  # stopped: nothing new
+    assert pad.consume()[0] == {"elapsed_s": 0, "distance_m": 0, "steps": 0, "kcal": 0}
+    assert pad.belt == "stopped"

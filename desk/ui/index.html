@@ -22,7 +22,12 @@
     </div>
   </header>
 
-  <!-- Main control view -->
+  <nav class="tabs">
+    <button class="tab active" data-tab="desk">Asztal</button>
+    <button class="tab" data-tab="pad">Sétapad <i class="tab-live" id="padLive"></i></button>
+  </nav>
+
+  <!-- Desk: control view -->
   <main id="viewControl" hidden>
     <section class="hero">
       <div class="posture" id="posture">—</div>
@@ -78,13 +83,15 @@
         <span>Ma</span>
         <span class="mute" id="todayTotal">0 p</span>
       </div>
-      <div class="split" id="todaySplit">
+      <div class="split">
         <div class="split-sit" id="splitSit"></div>
         <div class="split-stand" id="splitStand"></div>
+        <div class="split-walk" id="splitWalk"></div>
       </div>
       <div class="legend">
         <span><i class="swatch sit"></i>Ülés <b id="todaySit">0 p</b></span>
-        <span><i class="swatch stand"></i>Állás <b id="todayStand">0 p</b> <em id="todayPct"></em></span>
+        <span><i class="swatch stand"></i>Állás <b id="todayStand">0 p</b></span>
+        <span><i class="swatch walk"></i>Séta <b id="todayWalk">0 p</b></span>
       </div>
       <div class="week" id="week"></div>
     </section>
@@ -99,7 +106,7 @@
     </footer>
   </main>
 
-  <!-- Device setup view -->
+  <!-- Desk: device setup -->
   <main id="viewSetup" hidden>
     <section class="setup">
       <h1>Asztal csatlakoztatása</h1>
@@ -111,6 +118,89 @@
       <button class="btn-primary" id="btnScan">Asztal keresése</button>
       <div class="scan-list" id="scanList"></div>
       <button class="link" id="btnBack" hidden>Vissza</button>
+    </section>
+  </main>
+
+  <!-- Walking pad: control view -->
+  <main id="viewPad" hidden>
+    <section class="hero">
+      <div class="posture" id="padBelt">—</div>
+      <div class="height"><span id="padSpeed">–.–</span><span class="unit">km/h</span></div>
+      <div class="status-line" id="padStatusLine">&nbsp;</div>
+    </section>
+
+    <section class="speed-row">
+      <button class="speed-btn" id="padMinus" title="Lassabb (↓)">
+        <svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg>
+      </button>
+      <div class="speed-target">
+        <span class="mute">Célsebesség</span>
+        <b id="padTarget">–</b>
+      </div>
+      <button class="speed-btn" id="padPlus" title="Gyorsabb (↑)">
+        <svg viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></svg>
+      </button>
+    </section>
+    <section class="chips" id="padChips"></section>
+
+    <button class="pad-action start" id="padAction">
+      <span id="padActionLabel">Indítás</span>
+      <kbd id="padActionKey">Enter</kbd>
+    </button>
+
+    <section class="tiles">
+      <div class="tile"><span class="mute">Idő</span><b id="padTime">0:00</b></div>
+      <div class="tile"><span class="mute">Táv</span><b id="padDist">0,00 km</b></div>
+      <div class="tile"><span class="mute">Lépés</span><b id="padSteps">–</b></div>
+    </section>
+    <div class="note" id="padNote"></div>
+
+    <section class="card stats">
+      <div class="card-head">
+        <span>Ma</span>
+        <span class="mute" id="walkToday">0 p séta</span>
+      </div>
+      <div class="goal-row">
+        <span><b id="goalSteps">0</b> <span class="mute" id="goalOf">/ 5 000 lépés</span></span>
+        <button class="link small" id="btnGoal" title="Napi lépéscél módosítása">Cél</button>
+        <input class="goal-input" id="goalInput" type="number" min="0" step="500" hidden>
+      </div>
+      <div class="goal-bar"><div class="goal-fill" id="goalFill"></div></div>
+      <div class="walk-facts" id="walkFacts">0,00 km · 0 kcal · átlag – km/h</div>
+
+      <div class="metric-switch" id="metricSwitch">
+        <button data-metric="steps" class="active">Lépés</button>
+        <button data-metric="walk">Idő</button>
+        <button data-metric="walk_m">Táv</button>
+        <button data-metric="kcal">Kcal</button>
+      </div>
+      <div class="week walk-week" id="walkWeek"></div>
+      <div class="week-total mute" id="weekTotal"></div>
+    </section>
+
+    <section class="card runs">
+      <div class="card-head"><span>Mai menetek</span><span class="mute" id="runCount"></span></div>
+      <div id="runList"></div>
+    </section>
+
+    <footer class="footer">
+      <span class="mute">Space / Esc: STOP</span>
+      <button class="link" id="btnPadDevice">Eszköz</button>
+    </footer>
+  </main>
+
+  <!-- Walking pad: device setup -->
+  <main id="viewPadSetup" hidden>
+    <section class="setup">
+      <h1>Sétapad csatlakoztatása</h1>
+      <ol class="steps">
+        <li>Kapcsold ki a telefonod Bluetooth-ját (az Urevo app elcsípi a sétapadot).</li>
+        <li>Kapcsold ki, majd be a sétapadot a főkapcsolóval: bekapcsolás után csak <b>pár pillanatig</b> látható.</li>
+        <li>Rögtön utána nyomd meg a keresést.</li>
+      </ol>
+      <button class="btn-primary" id="btnPadScan">Sétapad keresése</button>
+      <div class="scan-list" id="padScanList"></div>
+      <button class="link" id="btnPadBack" hidden>Vissza</button>
     </section>
   </main>
 

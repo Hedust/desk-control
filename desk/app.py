@@ -1,4 +1,4 @@
-"""Window (pywebview) + system tray (pystray) around the DeskController."""
+"""Window (pywebview) + system tray (pystray) around the desk and walking pad controllers."""
 
 import ctypes
 import json
@@ -12,11 +12,15 @@ import webview
 from PIL import Image
 
 from . import autostart
+from . import settings as settings_store
 from .controller import DeskController
+from .pad import PadController
 from .settings import DATA_DIR
+from .stats import StatsTracker, idle_seconds, posture_for
 
 APP_NAME = "Desk Control"
 UI_DIR = Path(__file__).resolve().parent / "ui"
+STATS_TICK_S = 5
 log = logging.getLogger(__name__)
 
 
@@ -27,7 +31,31 @@ class Api:
         self._app = app
 
     def get_state(self):
-        return self._app.desk.state()
+        return self._app.full_state()
+
+    # walking pad
+    def pad_start(self):
+        self._app.pad.start()
+
+    def pad_stop(self):
+        self._app.pad.stop()
+
+    def pad_set_target(self, kmh):
+        self._app.pad.set_target(kmh)
+
+    def pad_change_speed(self, delta):
+        self._app.pad.change_speed(delta)
+
+    def pad_scan(self):
+        self._app.pad.scan()
+
+    def pad_select_device(self, address, name):
+        self._app.pad.select_device(address, name)
+
+    def pad_set_goal(self, steps):
+        self._app.pad.set_goal(steps)
+
+    # desk
 
     def nudge(self, direction):
         self._app.desk.nudge(direction)
@@ -68,16 +96,18 @@ class DeskApp:
     def __init__(self, start_hidden: bool):
         self.start_hidden = start_hidden
         self.quitting = False
-        self._latest_state = None
         self._state_changed = threading.Event()
-        self._tray_title = ""
+        self._tray_title = None
+        self.settings = settings_store.load()
+        self.stats = StatsTracker()
+        self._stats_lock = threading.Lock()
 
         self.window = webview.create_window(
             APP_NAME,
             url=str(UI_DIR / "index.html"),
             js_api=Api(self),
             width=380,
-            height=640,
+            height=690,
             resizable=False,
             frameless=True,
             easy_drag=False,
@@ -85,11 +115,13 @@ class DeskApp:
             hidden=start_hidden,
         )
         self.window.events.closing += self._on_closing
-        self.desk = DeskController(on_change=self._on_state)
+        self.desk = DeskController(self.settings, on_change=self._on_state)
+        self.pad = PadController(self.settings, on_change=self._on_state)
         self.tray = pystray.Icon("LinakDesk", tray_image(), APP_NAME, menu=self._tray_menu())
 
     def run(self) -> None:
         threading.Thread(target=self._push_loop, name="ui-push", daemon=True).start()
+        threading.Thread(target=self._stats_loop, name="stats", daemon=True).start()
         self.tray.run_detached()
         # Own taskbar identity, so Windows shows our icon instead of grouping under python.exe.
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Hedsut.DeskControl")
@@ -113,21 +145,53 @@ class DeskApp:
 
     def quit(self) -> None:
         self.quitting = True
+        self.pad.shutdown()  # stops a running belt
         self.desk.shutdown()
+        delta, run = self.pad.consume()
+        with self._stats_lock:
+            self.stats.add_walk(delta)
+            if run and run["elapsed_s"] > 0:
+                self.stats.upsert_run(run)
+            self.stats.save()
         self.tray.stop()
         self.window.destroy()
 
-    # ---- state push (keeps the BLE thread from blocking on the webview) ----
+    # ---- stats ----
 
-    def _on_state(self, state: dict) -> None:
-        self._latest_state = state
+    def _stats_loop(self) -> None:
+        while True:
+            if self.pad.walking_kmh is not None:
+                posture, active = "walk", True  # blocks sit/stand; walking itself comes from the pad's counters
+            else:
+                cm = self.desk.height_cm
+                posture = posture_for(cm, self.settings["stand_threshold_cm"]) if cm is not None else None
+                active = idle_seconds() < self.settings["idle_minutes"] * 60
+            delta, run = self.pad.consume()
+            with self._stats_lock:
+                self.stats.tick(time.monotonic(), posture, active)
+                if any(delta.values()):
+                    self.stats.add_walk(delta)
+                if run and run["elapsed_s"] > 0:
+                    self.stats.upsert_run(run)
+                self.stats.save_if_due()
+            self._state_changed.set()
+            time.sleep(STATS_TICK_S)
+
+    # ---- state push (keeps the BLE threads from blocking on the webview) ----
+
+    def full_state(self) -> dict:
+        with self._stats_lock:
+            stats, runs = self.stats.summary(7), self.stats.runs()
+        return {"desk": self.desk.state(), "pad": self.pad.state(), "stats": stats, "runs": runs}
+
+    def _on_state(self, _state: dict) -> None:
         self._state_changed.set()
 
     def _push_loop(self) -> None:
         while True:
             self._state_changed.wait()
             self._state_changed.clear()
-            state = self._latest_state
+            state = self.full_state()
             try:
                 self.window.evaluate_js(f"window.deskUpdate && window.deskUpdate({json.dumps(state)})")
             except Exception:
@@ -136,27 +200,37 @@ class DeskApp:
             time.sleep(0.05)  # coalesce bursts of height notifications
 
     def _update_tray(self, state: dict) -> None:
-        if state["height"] is not None:
-            label = "Álló" if state["posture"] == "stand" else "Ülő"
-            title = f"{APP_NAME}: {state['height']:.1f} cm ({label})"
+        desk, pad = state["desk"], state["pad"]
+        if desk["height"] is not None:
+            label = "Álló" if desk["posture"] == "stand" else "Ülő"
+            title = f"{APP_NAME}: {desk['height']:.1f} cm ({label})"
         else:
-            title = f"{APP_NAME}: nincs kapcsolat"
-        if title != self._tray_title:
-            self._tray_title = title
+            title = f"{APP_NAME}: asztal nincs csatlakozva"
+        if pad["belt"] == "running":
+            title += f" · séta {pad['speed']:.1f} km/h"
+        # The menu's enabled flags and labels are only re-read on update_menu().
+        key = (title, desk["status"], pad["status"], pad["belt"], pad["target"])
+        if key != self._tray_title:
+            self._tray_title = key
             self.tray.title = title
             self.tray.update_menu()
 
     # ---- tray ----
 
     def _tray_menu(self) -> pystray.Menu:
-        presets = lambda: self.desk.settings["presets"]
-        connected = lambda _item: self.desk.status == "connected"
+        presets = lambda: self.settings["presets"]
+        desk_ok = lambda _item: self.desk.status == "connected"
+        pad_can_start = lambda _item: self.pad.status == "connected" and self.pad.belt == "stopped"
+        pad_ok = lambda _item: self.pad.status == "connected"
         return pystray.Menu(
             pystray.MenuItem("Megnyitás", lambda: self.show(), default=True),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem(lambda _i: f"Ülő  ({presets()['sit']:.1f} cm)", lambda: self.desk.go_preset("sit"), enabled=connected),
-            pystray.MenuItem(lambda _i: f"Álló  ({presets()['stand']:.1f} cm)", lambda: self.desk.go_preset("stand"), enabled=connected),
-            pystray.MenuItem("Megállítás", lambda: self.desk.stop(), enabled=connected),
+            pystray.MenuItem(lambda _i: f"Ülő  ({presets()['sit']:.1f} cm)", lambda: self.desk.go_preset("sit"), enabled=desk_ok),
+            pystray.MenuItem(lambda _i: f"Álló  ({presets()['stand']:.1f} cm)", lambda: self.desk.go_preset("stand"), enabled=desk_ok),
+            pystray.MenuItem("Asztal megállítása", lambda: self.desk.stop(), enabled=desk_ok),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem(lambda _i: f"Sétapad indítása  ({self.pad.target:.1f} km/h)", lambda: self.pad.start(), enabled=pad_can_start),
+            pystray.MenuItem("Sétapad leállítása", lambda: self.pad.stop(), enabled=pad_ok),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Kilépés", lambda: self.quit()),
         )

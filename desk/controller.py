@@ -14,7 +14,7 @@ from bleak import BleakClient, BleakScanner
 
 from . import protocol as p
 from . import settings as settings_store
-from .stats import StatsTracker, idle_seconds, posture_for
+from .stats import posture_for
 
 log = logging.getLogger(__name__)
 
@@ -23,7 +23,6 @@ HOLD_REPEAT_S = 0.3  # how often a held up/down command is repeated
 HOLD_GRACE_S = 0.7  # UI must re-send nudge() within this window, otherwise the desk stops
 MOVE_PERIOD_S = 0.4
 MOVE_TIMEOUT_S = 60
-STATS_TICK_S = 5
 
 
 class DeskError(Exception):
@@ -31,10 +30,9 @@ class DeskError(Exception):
 
 
 class DeskController:
-    def __init__(self, on_change):
+    def __init__(self, settings: dict, on_change):
         self.on_change = on_change
-        self.settings = settings_store.load()
-        self.stats = StatsTracker()
+        self.settings = settings  # shared with the other controllers; save via settings_store.save()
 
         self.status = "idle"  # idle | no_device | connecting | connected | error
         self.message = ""
@@ -104,7 +102,6 @@ class DeskController:
             "posture": posture_for(cm, self.settings["stand_threshold_cm"]) if cm is not None else None,
             "presets": self.settings["presets"],
             "standThreshold": self.settings["stand_threshold_cm"],
-            "stats": self.stats.summary(7),
             "scanning": self.scanning,
             "scanResults": self.scan_results,
         }
@@ -120,7 +117,6 @@ class DeskController:
     def _run(self) -> None:
         asyncio.set_event_loop(self._loop)
         self._loop.create_task(self._connection_loop())
-        self._loop.create_task(self._stats_loop())
         self._loop.run_forever()
 
     def _emit(self, **changes) -> None:
@@ -175,6 +171,7 @@ class DeskController:
             await self._init_desk(client)
             await client.start_notify(p.CHR_HEIGHT, self._on_height)
             raw, speed = p.decode_height_speed(await client.read_gatt_char(p.CHR_HEIGHT))
+            log.info("desk connected: %s, base %.0f mm", address, self.base_mm)
             self._emit(status="connected", message="", raw=raw, speed=speed)
 
             waits = [asyncio.ensure_future(lost.wait()), asyncio.ensure_future(self._drop.wait())]
@@ -338,20 +335,7 @@ class DeskController:
             self.message = friendly_error(e)
         self._emit(scanning=False, scan_results=results[:15])
 
-    # ---- stats ----
-
-    async def _stats_loop(self) -> None:
-        while True:
-            cm = self.height_cm
-            posture = posture_for(cm, self.settings["stand_threshold_cm"]) if cm is not None else None
-            active = idle_seconds() < self.settings["idle_minutes"] * 60
-            self.stats.tick(time.monotonic(), posture, active)
-            self.stats.save_if_due()
-            self._emit()
-            await asyncio.sleep(STATS_TICK_S)
-
     async def _shutdown(self) -> None:
-        self.stats.save()
         if self._motion and not self._motion.done():
             self._motion.cancel()
             await self._send_stop()

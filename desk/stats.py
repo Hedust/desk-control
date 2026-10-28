@@ -1,8 +1,8 @@
-"""Daily sitting / standing time, persisted in %APPDATA%\\LinakDesk\\stats.json."""
+"""Daily sitting / standing / walking time, persisted in %APPDATA%\\LinakDesk\\stats.json."""
 
 import ctypes
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from .settings import DATA_DIR
@@ -10,12 +10,14 @@ from .settings import DATA_DIR
 STATS_FILE = DATA_DIR / "stats.json"
 MAX_GAP_S = 60  # longer gaps between ticks (sleep, hang) are not counted
 KEEP_DAYS = 60
+WALK_KEYS = ("walk", "walk_m", "steps", "kcal")  # walk = seconds, walk_m = meters
+SAME_RUN_S = 5  # run start times this close are the same run (start = clock - pad's elapsed time)
 
 
 class StatsTracker:
     def __init__(self, path: Path = STATS_FILE):
         self.path = path
-        self.days: dict[str, dict[str, float]] = {}
+        self.days: dict[str, dict] = {}
         self._last_tick: float | None = None
         self._dirty_since_save = 0.0
         try:
@@ -23,10 +25,14 @@ class StatsTracker:
         except (OSError, ValueError):
             pass
 
+    def _day(self, today: date | None) -> dict:
+        return self.days.setdefault((today or date.today()).isoformat(), {})
+
     def tick(self, now: float, posture: str | None, active: bool, today: date | None = None) -> None:
         """Credit the time since the previous tick to `posture` ("sit"/"stand").
 
-        posture None (desk not connected) or active False (user idle) -> time is skipped.
+        posture None (nothing connected) or active False (user idle) -> time is skipped.
+        "walk" only blocks sit/stand: walking time comes from the pad's own counters (add_walk).
         """
         last, self._last_tick = self._last_tick, now
         if last is None or posture not in ("sit", "stand") or not active:
@@ -34,9 +40,29 @@ class StatsTracker:
         elapsed = now - last
         if elapsed <= 0 or elapsed > MAX_GAP_S:
             return
-        day = self.days.setdefault((today or date.today()).isoformat(), {"sit": 0.0, "stand": 0.0})
+        day = self._day(today)
         day[posture] = day.get(posture, 0.0) + elapsed
         self._dirty_since_save += elapsed
+
+    def add_walk(self, delta: dict, today: date | None = None) -> None:
+        """Add increments of the pad's counters: elapsed_s, distance_m, steps, kcal."""
+        day = self._day(today)
+        for key, src in zip(WALK_KEYS, ("elapsed_s", "distance_m", "steps", "kcal")):
+            day[key] = day.get(key, 0.0) + delta.get(src, 0)
+        self._dirty_since_save += delta.get("elapsed_s", 0)
+
+    def upsert_run(self, run: dict, today: date | None = None) -> None:
+        """Store or update one walk ("run") in today's list, matched by its start time."""
+        runs = self._day(today).setdefault("runs", [])
+        start = datetime.fromisoformat(run["start"])
+        for i, old in enumerate(runs):
+            if abs((datetime.fromisoformat(old["start"]) - start).total_seconds()) <= SAME_RUN_S:
+                runs[i] = {**run, "start": old["start"]}
+                return
+        runs.append(run)
+
+    def runs(self, today: date | None = None) -> list[dict]:
+        return list(self.days.get((today or date.today()).isoformat(), {}).get("runs", []))
 
     def summary(self, days: int = 7, today: date | None = None) -> list[dict]:
         today = today or date.today()
@@ -44,7 +70,7 @@ class StatsTracker:
         for i in range(days - 1, -1, -1):
             d = today - timedelta(days=i)
             rec = self.days.get(d.isoformat(), {})
-            out.append({"date": d.isoformat(), "sit": round(rec.get("sit", 0.0)), "stand": round(rec.get("stand", 0.0))})
+            out.append({"date": d.isoformat(), **{k: round(rec.get(k, 0.0)) for k in ("sit", "stand", *WALK_KEYS)}})
         return out
 
     def save_if_due(self, every_s: float = 60) -> None:
