@@ -23,7 +23,8 @@ from . import settings as settings_store
 log = logging.getLogger(__name__)
 
 SCAN_WINDOW_S = 10
-START_TIMEOUT_S = 8  # no countdown within this -> the pad did not take the start
+START_ATTEMPTS = 3  # from standby the first start only wakes the pad
+START_RETRY_S = 3  # no countdown within this -> send the start again
 SPEED_RETRY_S = 3
 SPEED_ATTEMPTS = 4
 SPEED_DEBOUNCE_S = 0.4
@@ -48,7 +49,6 @@ class PadController:
         self.scanning = False
 
         self._client: BleakClient | None = None
-        self._start_sent = 0.0
         self._speed_pending = False
         self._speed_attempts = 0
         self._speed_sent = 0.0
@@ -238,11 +238,9 @@ class PadController:
             self._follow_speed()
         elif state == pp.STOPPING:
             self.belt = "stopping"
-        elif self.belt == "starting" and time.monotonic() - self._start_sent < START_TIMEOUT_S:
-            pass  # start sent, the countdown has not begun yet
+        elif self.belt == "starting":
+            pass  # start sent, the countdown has not begun yet; _start() decides about retries
         else:
-            if self.belt == "starting":
-                self.message = "Nem indult el. Ébreszd fel a sétapadot a távirányítóval, és próbáld újra."
             self.belt, self.countdown = "stopped", 0
             if state not in (pp.STOPPED, pp.PAUSED):
                 self.speed = 0.0
@@ -297,13 +295,21 @@ class PadController:
         if self.status != "connected" or self.belt != "stopped":
             return
         self._speed_pending, self._speed_attempts, self._speed_sent = True, 0, 0.0
-        self._start_sent = time.monotonic()
         self._emit(belt="starting", message="")
-        for fr in pp.START:
-            if not await self._write(fr):
-                self._emit(belt="stopped", message="Nem sikerült elküldeni az indítást.")
-                return
-            await asyncio.sleep(0.3)
+        # From standby the first start only wakes the pad, so repeat it until the countdown begins.
+        for attempt in range(START_ATTEMPTS):
+            for fr in pp.START:
+                if not await self._write(fr):
+                    self._emit(belt="stopped", message="Nem sikerült elküldeni az indítást.")
+                    return
+                await asyncio.sleep(0.3)
+            deadline = time.monotonic() + START_RETRY_S
+            while self.belt == "starting" and time.monotonic() < deadline:
+                await asyncio.sleep(0.1)
+            if self.belt != "starting":
+                return  # countdown/running began, or Stop was pressed
+            log.info("start not taken (attempt %d), repeating", attempt + 1)
+        self._emit(belt="stopped", message="Nem indult el. Kapcsold ki-be a sétapadot, és próbáld újra.")
 
     async def _stop(self) -> None:
         self._speed_pending = False

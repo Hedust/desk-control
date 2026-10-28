@@ -102,3 +102,28 @@ def test_pad_counts_increments_across_runs():
     pad._on_frame(None, data_frame(pp.PAUSED, 0, 61, 2, 20, 70))  # stopped: nothing new
     assert pad.consume()[0] == {"elapsed_s": 0, "distance_m": 0, "steps": 0, "kcal": 0}
     assert pad.belt == "stopped"
+
+
+def test_pad_start_retries_when_first_start_only_wakes_it():
+    import asyncio
+    from desk import pad_protocol as pp
+    from desk import pad as pad_mod
+    from desk.pad import PadController
+    from desk.settings import DEFAULTS
+
+    pad_mod.START_RETRY_S = 0.3  # keep the test fast
+    pad = PadController(dict(DEFAULTS), on_change=lambda s: None)
+    pad.status = "connected"
+    starts = []
+
+    async def fake_write(data):
+        if data == pp.START[0]:
+            starts.append(data)
+            # 1st start: the pad only wakes from standby (idle). 2nd start: countdown begins.
+            frame = pp.frame(0x51, pp.IDLE) if len(starts) == 1 else bytes.fromhex("025102030c03")
+            pad._loop.call_later(0.05, pad._on_frame, None, frame)
+        return True
+
+    pad._write = fake_write
+    asyncio.run_coroutine_threadsafe(pad._start(), pad._loop).result(5)
+    assert len(starts) == 2 and pad.belt == "countdown"
