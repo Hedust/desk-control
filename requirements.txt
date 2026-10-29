@@ -2,3 +2,5 @@ bleak>=3.0
 pywebview>=6.0
 pystray>=0.19
 pillow>=10
+winrt-Windows.UI.Notifications
+winrt-Windows.Data.Xml.Dom

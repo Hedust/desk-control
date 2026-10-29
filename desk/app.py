@@ -192,10 +192,19 @@ class DeskApp:
         self.settings["pad_goal_notified"] = mark
         settings_store.save(self.settings)
         steps = f"{today['steps']:,}".replace(",", " ")
+        log.info("step goal %d reached (%d steps)", goal, today["steps"])
+        self.notify("Lépéscél teljesítve", f"Ma már {steps} lépést tettél meg. Szép munka!")
+
+    def notify(self, title: str, message: str) -> None:
+        """Real toast: kept in the notification centre if Do Not Disturb hides the banner (tray balloons vanish)."""
         try:
-            self.tray.notify(f"Ma már {steps} lépést tettél meg. Szép munka!", "Lépéscél teljesítve")
+            show_toast(title, message)
         except Exception:
-            log.exception("goal notification failed")
+            log.exception("toast failed, falling back to a tray balloon")
+            try:
+                self.tray.notify(message, title)
+            except Exception:
+                log.exception("tray notification failed")
 
     # ---- state push (keeps the BLE threads from blocking on the webview) ----
 
@@ -273,6 +282,18 @@ def register_app_id() -> None:
             winreg.SetValueEx(key, "IconUri", 0, winreg.REG_SZ, str(icon))
     except OSError:
         log.exception("could not register the app ID")
+
+
+def show_toast(title: str, message: str) -> None:
+    from winrt.windows.data.xml.dom import XmlDocument
+    from winrt.windows.ui.notifications import ToastNotification, ToastNotificationManager
+
+    doc = XmlDocument()
+    doc.load_xml(
+        f'<toast><visual><binding template="ToastGeneric"><text>{escape(title)}</text>'
+        f"<text>{escape(message)}</text></binding></visual></toast>"
+    )
+    ToastNotificationManager.create_toast_notifier_with_id(APP_ID).show(ToastNotification(doc))
 
 
 def set_window_icon(title: str) -> None:
