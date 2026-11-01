@@ -180,7 +180,20 @@ class DeskApp:
                     self.stats.upsert_run(run)
                 self.stats.save_if_due()
             self._state_changed.set()
+            self._ensure_tray_icon()
             time.sleep(STATS_TICK_S)
+
+    def _ensure_tray_icon(self) -> None:
+        """Windows sometimes drops the tray icon (e.g. after sleep or a display change) without telling us."""
+        from pystray._util import win32  # pystray 0.19 internals: its window and icon id
+
+        hwnd = getattr(self.tray, "_hwnd", None)
+        if not hwnd or not self.tray.visible:
+            return
+        nid = win32.NOTIFYICONDATAW(cbSize=ctypes.sizeof(win32.NOTIFYICONDATAW), hWnd=hwnd, hID=id(self.tray), uFlags=0)
+        if not win32.Shell_NotifyIcon(win32.NIM_MODIFY, ctypes.byref(nid)):
+            log.info("tray icon missing, adding it again")
+            ctypes.windll.user32.PostMessageW(hwnd, win32.WM_TASKBARCREATED, 0, 0)  # pystray re-adds it on its own thread
 
     def _check_step_goal(self) -> None:
         """Windows notification once a day when today's steps reach the goal (again if the goal is raised)."""
