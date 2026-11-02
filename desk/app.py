@@ -245,11 +245,14 @@ class DeskApp:
         desk, pad = state["desk"], state["pad"]
         if desk["height"] is not None:
             label = "Álló" if desk["posture"] == "stand" else "Ülő"
-            title = f"{APP_NAME}: {desk['height']:.1f} cm ({label})"
+            title = f"{desk['height']:.1f} cm ({label})"
         else:
             title = f"{APP_NAME}: asztal nincs csatlakozva"
         if pad["belt"] == "running":
-            title += f" · séta {pad['speed']:.1f} km/h"
+            steps = f"{int(state['stats'][-1]['steps']):,}".replace(",", " ")  # today's total, as on the goal bar
+            title += f" · {pad['speed']:.1f} km/h · {steps}"
+            if pad["stepGoal"]:
+                title += f" / {pad['stepGoal']:,}".replace(",", " ")
         # The menu's enabled flags and labels are only re-read on update_menu().
         key = (title, desk["status"], pad["status"], pad["belt"], pad["target"])
         if key != self._tray_title:
