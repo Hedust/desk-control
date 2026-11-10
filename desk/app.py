@@ -8,6 +8,7 @@ import threading
 import winreg
 import time
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 import pystray
 import webview
@@ -101,6 +102,7 @@ class DeskApp:
         self.quitting = False
         self._state_changed = threading.Event()
         self._tray_title = None
+        self._tray_menu_key = None
         self.settings = settings_store.load()
         self.stats = StatsTracker()
         self._stats_lock = threading.Lock()
@@ -164,24 +166,30 @@ class DeskApp:
 
     def _stats_loop(self) -> None:
         while True:
-            if self.pad.walking_kmh is not None:
-                posture, active = "walk", True  # blocks sit/stand; walking itself comes from the pad's counters
-            else:
-                cm = self.desk.height_cm
-                posture = posture_for(cm, self.settings["stand_threshold_cm"]) if cm is not None else None
-                active = idle_seconds() < self.settings["idle_minutes"] * 60
-            delta, run = self.pad.consume()
-            with self._stats_lock:
-                self.stats.tick(time.monotonic(), posture, active)
-                if any(delta.values()):
-                    self.stats.add_walk(delta)
-                    self._check_step_goal()
-                if run and run["elapsed_s"] > 0:
-                    self.stats.upsert_run(run)
-                self.stats.save_if_due()
-            self._state_changed.set()
-            self._ensure_tray_icon()
+            try:
+                self._stats_tick()
+            except Exception:  # e.g. a transient PermissionError while saving must not end the thread
+                log.exception("stats tick failed")
             time.sleep(STATS_TICK_S)
+
+    def _stats_tick(self) -> None:
+        if self.pad.walking_kmh is not None:
+            posture, active = "walk", True  # blocks sit/stand; walking itself comes from the pad's counters
+        else:
+            cm = self.desk.height_cm
+            posture = posture_for(cm, self.settings["stand_threshold_cm"]) if cm is not None else None
+            active = idle_seconds() < self.settings["idle_minutes"] * 60
+        delta, run = self.pad.consume()
+        with self._stats_lock:
+            self.stats.tick(time.monotonic(), posture, active)
+            if any(delta.values()):
+                self.stats.add_walk(delta)
+                self._check_step_goal()
+            if run and run["elapsed_s"] > 0:
+                self.stats.upsert_run(run)
+            self.stats.save_if_due()
+        self._state_changed.set()
+        self._ensure_tray_icon()
 
     def _ensure_tray_icon(self) -> None:
         """Windows sometimes drops the tray icon (e.g. after sleep or a display change) without telling us."""
@@ -233,12 +241,15 @@ class DeskApp:
         while True:
             self._state_changed.wait()
             self._state_changed.clear()
-            state = self.full_state()
             try:
-                self.window.evaluate_js(f"window.deskUpdate && window.deskUpdate({json.dumps(state)})")
+                state = self.full_state()
+                try:
+                    self.window.evaluate_js(f"window.deskUpdate && window.deskUpdate({json.dumps(state)})")
+                except Exception:
+                    log.debug("push failed", exc_info=True)
+                self._update_tray(state)
             except Exception:
-                log.debug("push failed", exc_info=True)
-            self._update_tray(state)
+                log.exception("state push failed")
             time.sleep(0.05)  # coalesce bursts of height notifications
 
     def _update_tray(self, state: dict) -> None:
@@ -253,11 +264,14 @@ class DeskApp:
             title += f" · {pad['speed']:.1f} km/h · {steps}"
             if pad["stepGoal"]:
                 title += f" / {pad['stepGoal']:,}".replace(",", " ")
-        # The menu's enabled flags and labels are only re-read on update_menu().
-        key = (title, desk["status"], pad["status"], pad["belt"], pad["target"])
-        if key != self._tray_title:
-            self._tray_title = key
+        if title != self._tray_title:
+            self._tray_title = title
             self.tray.title = title
+        # The menu's enabled flags and labels are only re-read on update_menu(). It destroys the old menu,
+        # even an open one, so it must not follow the title (which changes every second while walking).
+        key = (desk["status"], pad["status"], pad["belt"], pad["target"], tuple(desk["presets"].values()))
+        if key != self._tray_menu_key:
+            self._tray_menu_key = key
             self.tray.update_menu()
 
     # ---- tray ----

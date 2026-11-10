@@ -240,6 +240,7 @@ class DeskController:
             self._motion = self._loop.create_task(self._send_stop())
         else:
             self._motion = self._loop.create_task(coro)
+        self._motion.add_done_callback(lambda _task: self._emit())  # "moving" ends with the task, not a notification
         self._emit()
 
     def _nudge(self, direction: str) -> None:

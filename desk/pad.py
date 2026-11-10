@@ -25,6 +25,8 @@ log = logging.getLogger(__name__)
 SCAN_WINDOW_S = 10
 START_ATTEMPTS = 3  # from standby the first start only wakes the pad
 START_RETRY_S = 3  # no countdown within this -> send the start again
+STOP_ATTEMPTS = 3
+STOP_RETRY_S = 1.5  # the pad reports its state every second
 SPEED_RETRY_S = 3
 SPEED_ATTEMPTS = 4
 SPEED_DEBOUNCE_S = 0.4
@@ -316,7 +318,13 @@ class PadController:
         if self.belt == "starting":
             self.belt = "stopped"
         self._emit(message="")
-        await self._write(pp.STOP)  # always sent, whatever we think the belt is doing
+        # Always sent, whatever we think the belt is doing, and repeated until the pad reports it took it.
+        for _ in range(STOP_ATTEMPTS):
+            sent = await self._write(pp.STOP)
+            await asyncio.sleep(STOP_RETRY_S)
+            if sent and self.belt not in ("running", "countdown"):
+                return
+        self._emit(message="Nem sikerült leállítani. Használd a távirányítót vagy a főkapcsolót.")
 
     def _set_target(self, kmh: float) -> None:
         self.target = pp.clamp_speed(kmh, *self.range)

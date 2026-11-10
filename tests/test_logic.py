@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 from desk import protocol as p
 from desk.stats import StatsTracker
@@ -47,10 +47,22 @@ def test_walk_totals_and_runs(tmp_path):
     assert (day["sit"], day["walk"], day["walk_m"], day["steps"], day["kcal"]) == (0, 90, 60, 121, 4)
 
     # The same walk seen again after an app restart (start differs by a second) updates, not duplicates.
-    t.upsert_run({"start": f"{d}T09:00:00", "elapsed_s": 60, "steps": 80}, d)
-    t.upsert_run({"start": f"{d}T09:00:01", "elapsed_s": 90, "steps": 121}, d)
-    t.upsert_run({"start": f"{d}T11:30:00", "elapsed_s": 10, "steps": 9}, d)
+    t.upsert_run({"start": f"{d}T09:00:00", "elapsed_s": 60, "steps": 80})
+    t.upsert_run({"start": f"{d}T09:00:01", "elapsed_s": 90, "steps": 121})
+    t.upsert_run({"start": f"{d}T11:30:00", "elapsed_s": 10, "steps": 9})
     assert [(r["start"][11:], r["steps"]) for r in t.runs(d)] == [("09:00:00", 121), ("11:30:00", 9)]
+
+    # Seen on the real pad: after a restart mid-walk the start had drifted by 12 s. Still the same walk.
+    t.upsert_run({"start": f"{d}T12:30:36", "elapsed_s": 4188, "steps": 5175})
+    t.upsert_run({"start": f"{d}T12:30:24", "elapsed_s": 8157, "steps": 10186})
+    # A new short walk right at the end of a long one is a walk of its own.
+    t.upsert_run({"start": f"{d}T14:46:30", "elapsed_s": 5, "steps": 6})
+    assert [(r["start"][11:], r["steps"]) for r in t.runs(d)][2:] == [("12:30:36", 10186), ("14:46:30", 6)]
+
+    # The pad keeps reporting yesterday's last walk after midnight: it stays on its own day.
+    yesterday = d - timedelta(days=1)
+    t.upsert_run({"start": f"{yesterday}T19:00:00", "elapsed_s": 600, "steps": 700})
+    assert len(t.runs(d)) == 4 and [r["steps"] for r in t.runs(yesterday)] == [700]
 
 
 def test_pad_vendor_protocol():
@@ -127,3 +139,30 @@ def test_pad_start_retries_when_first_start_only_wakes_it():
     pad._write = fake_write
     asyncio.run_coroutine_threadsafe(pad._start(), pad._loop).result(5)
     assert len(starts) == 2 and pad.belt == "countdown"
+
+
+def test_pad_stop_is_repeated_until_the_pad_takes_it():
+    import asyncio
+    from desk import pad as pad_mod
+    from desk.pad import PadController
+    from desk.settings import DEFAULTS
+
+    pad_mod.STOP_RETRY_S = 0.05  # keep the test fast
+    pad = PadController(dict(DEFAULTS), on_change=lambda s: None)
+    pad.status, pad.belt = "connected", "running"
+    stops = []
+
+    async def fake_write(data):
+        stops.append(data)
+        if len(stops) == 1:
+            return False  # the first write is lost
+        pad.belt = "stopping"
+        return True
+
+    pad._write = fake_write
+    asyncio.run_coroutine_threadsafe(pad._stop(), pad._loop).result(5)
+    assert len(stops) == 2 and pad.message == ""
+
+    pad.belt, pad._write = "running", lambda data: asyncio.sleep(0, False)  # no write ever arrives
+    asyncio.run_coroutine_threadsafe(pad._stop(), pad._loop).result(5)
+    assert pad.message.startswith("Nem sikerült leállítani")

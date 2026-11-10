@@ -51,18 +51,35 @@ class StatsTracker:
             day[key] = day.get(key, 0.0) + delta.get(src, 0)
         self._dirty_since_save += delta.get("elapsed_s", 0)
 
-    def upsert_run(self, run: dict, today: date | None = None) -> None:
-        """Store or update one walk ("run") in today's list, matched by its start time."""
-        runs = self._day(today).setdefault("runs", [])
+    def upsert_run(self, run: dict) -> None:
+        """Store or update one walk ("run") in the list of the day it started on."""
+        # Filed by its own start date: the pad keeps reporting the last walk, also after midnight.
+        runs = self.days.setdefault(run["start"][:10], {}).setdefault("runs", [])
         start = datetime.fromisoformat(run["start"])
-        for i, old in enumerate(runs):
-            if abs((datetime.fromisoformat(old["start"]) - start).total_seconds()) <= SAME_RUN_S:
-                runs[i] = {**run, "start": old["start"]}
-                return
+        elapsed = run.get("elapsed_s", 0)
+
+        def same_start(old: dict) -> bool:
+            return abs((datetime.fromisoformat(old["start"]) - start).total_seconds()) <= SAME_RUN_S
+
+        def continued(old: dict) -> bool:
+            # After an app restart the start (clock - pad's elapsed time) can drift by more than SAME_RUN_S.
+            # A run that overlaps an older one and is at least as long is that run, seen again.
+            old_start = datetime.fromisoformat(old["start"])
+            old_elapsed = old.get("elapsed_s", 0)
+            overlaps = start <= old_start + timedelta(seconds=old_elapsed) and old_start <= start + timedelta(seconds=elapsed)
+            return overlaps and elapsed >= old_elapsed
+
+        for same in (same_start, continued):  # an exact match wins over an overlap
+            for i, old in enumerate(runs):
+                if same(old):
+                    runs[i] = {**run, "start": old["start"]}
+                    return
         runs.append(run)
 
     def runs(self, today: date | None = None) -> list[dict]:
-        return list(self.days.get((today or date.today()).isoformat(), {}).get("runs", []))
+        day = (today or date.today()).isoformat()
+        # The start check hides walks that older versions filed under the following day.
+        return [r for r in self.days.get(day, {}).get("runs", []) if r["start"].startswith(day)]
 
     def summary(self, days: int = 7, today: date | None = None) -> list[dict]:
         today = today or date.today()
