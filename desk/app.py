@@ -341,5 +341,6 @@ def set_window_icon(title: str) -> None:
 
 
 def already_running() -> bool:
-    ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\LinakDeskApp")
-    return ctypes.windll.kernel32.GetLastError() == 183  # ERROR_ALREADY_EXISTS
+    # use_last_error: a separate GetLastError() call can already see another API's error code
+    ctypes.WinDLL("kernel32", use_last_error=True).CreateMutexW(None, False, "Local\\LinakDeskApp")
+    return ctypes.get_last_error() == 183  # ERROR_ALREADY_EXISTS

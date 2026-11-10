@@ -146,6 +146,7 @@ class PadController:
             log.exception("on_change failed")
 
     async def _connection_loop(self) -> None:
+        last_error = None
         while True:
             address = self.settings["pad_address"]
             if not address:
@@ -155,8 +156,11 @@ class PadController:
                 continue
             try:
                 await self._session(address)
+                last_error = None
             except Exception as e:
-                log.warning("pad connection failed: %r", e)
+                if repr(e) != last_error:  # retried every 2 s: log a lasting failure (Bluetooth off) once
+                    log.warning("pad connection failed: %r", e)
+                last_error = repr(e)
                 self._emit(status="error", message=pad_error(e))
             try:
                 await asyncio.wait_for(self._wake.wait(), 2)
@@ -328,8 +332,9 @@ class PadController:
 
     def _set_target(self, kmh: float) -> None:
         self.target = pp.clamp_speed(kmh, *self.range)
-        self.settings["pad_speed"] = self.target
-        settings_store.save(self.settings)
+        if self.target != self.settings["pad_speed"]:  # a held arrow key at the limit must not rewrite the file
+            self.settings["pad_speed"] = self.target
+            settings_store.save(self.settings)
         self._speed_pending, self._speed_attempts = True, 0
         self._emit(message="")
         if self.belt == "running":

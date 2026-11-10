@@ -1,6 +1,7 @@
 import argparse
 import logging
 import sys
+from logging.handlers import RotatingFileHandler
 
 from .settings import DATA_DIR
 
@@ -11,7 +12,7 @@ def main() -> None:
     args = parser.parse_args()
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    handlers = [logging.FileHandler(DATA_DIR / "desk.log", encoding="utf-8")]
+    handlers = [RotatingFileHandler(DATA_DIR / "desk.log", maxBytes=1_000_000, backupCount=1, encoding="utf-8")]
     if sys.stderr:
         handlers.append(logging.StreamHandler())
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s", handlers=handlers)

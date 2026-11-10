@@ -45,6 +45,8 @@ function bindUi() {
     for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) btn.addEventListener(ev, endHold);
   }
   $("btnStop").onclick = () => api.stop();
+  // A mouse click must not leave the focus on a preset button: a later Enter would press it again.
+  for (const btn of document.querySelectorAll(".preset-go, .preset-save")) btn.addEventListener("mousedown", (e) => e.preventDefault());
   for (const btn of document.querySelectorAll(".preset-go")) btn.onclick = () => api.go_preset(btn.dataset.preset);
   for (const btn of document.querySelectorAll(".preset-save")) {
     btn.onclick = () => {
