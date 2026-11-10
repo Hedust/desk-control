@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<title>Desk Control widget</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="widget.css">
+</head>
+<body class="widget">
+  <!-- The pane itself is the progress bar: the liquid fills it from the left as the steps come in. -->
+  <div class="glass pywebview-drag-region" id="glass">
+    <div class="liquid" id="liquid"></div>
+    <div class="readout">
+      <div class="headline"><b id="big">–</b><span id="bigLabel"></span></div>
+      <div class="detail"><span id="progress"></span><span id="eta"></span></div>
+    </div>
+    <div class="widget-buttons">
+      <button id="btnPin" title="Mindig a többi ablak fölött" aria-pressed="false">
+        <svg viewBox="0 0 16 16"><path d="M6 2.5h4l-.5 4 2 2.5h-7l2-2.5-.5-4zM8 9v4.5"/></svg>
+      </button>
+      <button id="btnClose" title="Widget bezárása">
+        <svg viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+      </button>
+    </div>
+  </div>
+  <script src="widget.js"></script>
+</body>
+</html>

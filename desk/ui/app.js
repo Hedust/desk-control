@@ -78,6 +78,7 @@ function bindUi() {
       render(state);
     };
   }
+  $("btnWidget").onclick = () => api.widget_toggle();
   const goalInput = $("goalInput");
   $("btnGoal").onclick = () => {
     goalInput.value = state ? state.pad.stepGoal : 5000;
@@ -166,6 +167,7 @@ function render(s) {
 
   for (const t of document.querySelectorAll(".tab")) t.classList.toggle("active", t.dataset.tab === tab);
   $("padLive").classList.toggle("on", pad.belt !== "stopped");
+  $("btnWidget").classList.toggle("active", s.widget.open);
 
   const active = tab === "pad" ? pad : desk;
   const st = active.status;

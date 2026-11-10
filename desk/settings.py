@@ -20,6 +20,9 @@ DEFAULTS = {
     "pad_speed": 2.0,  # km/h applied after the belt has started; remembers the last choice
     "pad_step_goal": 5000,  # daily step goal on the walking pad tab
     "pad_goal_notified": None,  # [date, goal] of the last "goal reached" notification
+    "widget_open": False,  # the floating step goal widget
+    "widget_pinned": True,  # kept above other windows
+    "widget_pos": None,  # [x, y] where it was last left
 }
 
 # One settings dict is shared by the desk and pad controllers, which save from different threads.

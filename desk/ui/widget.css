@@ -1,0 +1,83 @@
+/* Step goal widget: a glass pane over the desktop. Windows blurs what is behind the window (see make_glass
+   in app.py); this file only adds the sheen, the edge and the liquid. Tokens come from style.css. */
+
+html, body.widget { background: transparent; }
+body.widget { border: 0; }
+
+.glass {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  border-radius: var(--r-md); /* matches the corner Windows 11 cuts for the window */
+  background: linear-gradient(180deg, var(--hairline-soft), transparent 70%);
+  box-shadow: inset 0 0 0 1px var(--hairline-soft), inset 0 1px 0 var(--hairline-strong);
+  cursor: grab;
+}
+.glass:active { cursor: grabbing; }
+
+.liquid {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  background: linear-gradient(90deg, var(--yellow-soft), color-mix(in srgb, var(--yellow) 34%, transparent));
+  border-right: 1px solid var(--yellow);
+  transition: width 0.6s ease;
+}
+.liquid.empty { border-right-color: transparent; }
+.liquid.live { animation: meniscus 2.4s ease-in-out infinite; }
+.liquid.done {
+  background: linear-gradient(90deg, var(--green-soft), color-mix(in srgb, var(--green) 30%, transparent));
+  border-right-color: transparent;
+  animation: none;
+}
+@keyframes meniscus { 50% { border-right-color: color-mix(in srgb, var(--yellow) 35%, transparent); } }
+
+/* Text and the liquid let the mouse through, so the whole pane drags the window. */
+.readout, .liquid { pointer-events: none; }
+.readout {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  height: 100%;
+  padding: 0 16px;
+}
+.headline { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+.headline b {
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.4px;
+  font-variant-numeric: tabular-nums;
+  color: var(--primary);
+}
+.headline span { font-size: 13px; letter-spacing: 0.1px; color: rgba(255, 255, 255, 0.72); }
+.detail {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  letter-spacing: 0.2px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.widget-buttons { position: absolute; top: 6px; right: 6px; display: flex; gap: 2px; }
+.widget-buttons button {
+  width: 24px; height: 24px;
+  display: grid; place-items: center;
+  border-radius: var(--r-sm);
+  color: rgba(255, 255, 255, 0.72);
+  opacity: 0.55;
+  transition: opacity 0.15s, background 0.15s;
+}
+.widget-buttons svg { width: 14px; height: 14px; stroke-width: 1.4; }
+.glass:hover .widget-buttons button { opacity: 1; }
+.widget-buttons button:hover { background: var(--hairline-strong); color: var(--primary); }
+.widget-buttons button:focus-visible { outline: 1px solid var(--primary); opacity: 1; }
+#btnPin[aria-pressed="true"] { color: var(--primary); opacity: 1; }
+#btnPin[aria-pressed="true"] svg { fill: currentColor; }
+
+@media (prefers-reduced-motion: reduce) {
+  .liquid { transition: none; animation: none; }
+}

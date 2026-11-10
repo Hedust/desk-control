@@ -458,6 +458,8 @@ main[hidden] { display: none; }
 .goal-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 13px; }
 .goal-row b { font-size: 18px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .link.small { font-size: 12px; padding: 2px 6px; }
+.link.active { color: var(--ink); background: var(--surface-card); }
+.goal-actions { display: flex; align-items: center; gap: 2px; }
 .goal-input {
   width: 90px; height: 26px;
   padding: 0 8px;

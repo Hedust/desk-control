@@ -25,6 +25,9 @@ APP_NAME = "Desk Control"
 APP_ID = "Hedsut.DeskControl"
 UI_DIR = Path(__file__).resolve().parent / "ui"
 STATS_TICK_S = 5
+WIDGET_TITLE = f"{APP_NAME} widget"
+WIDGET_SIZE = (300, 84)
+GLASS_TINT = 0x730A0807  # canvas #07080a at 45 %
 log = logging.getLogger(__name__)
 
 
@@ -58,6 +61,13 @@ class Api:
 
     def pad_set_goal(self, steps):
         self._app.pad.set_goal(steps)
+
+    # step goal widget
+    def widget_toggle(self):
+        self._app.toggle_widget()
+
+    def widget_set_pinned(self, pinned):
+        self._app.set_widget_pinned(bool(pinned))
 
     # desk
 
@@ -120,6 +130,8 @@ class DeskApp:
             hidden=start_hidden,
         )
         self.window.events.closing += self._on_closing
+        # Created on first use: a transparent window that starts hidden still flashes up while its page loads.
+        self.widget = self._create_widget() if self.settings["widget_open"] else None
         self.desk = DeskController(self.settings, on_change=self._on_state)
         self.pad = PadController(self.settings, on_change=self._on_state)
         self.tray = pystray.Icon("LinakDesk", tray_image(), APP_NAME, menu=self._tray_menu())
@@ -160,7 +172,81 @@ class DeskApp:
                 self.stats.upsert_run(run)
             self.stats.save()
         self.tray.stop()
+        self._remember_widget_pos()
+        if self.widget:
+            self.widget.destroy()
         self.window.destroy()
+
+    # ---- step goal widget ----
+
+    def _create_widget(self) -> webview.Window:
+        screen = webview.screens[0]  # first time: bottom right, clear of the taskbar and of other windows' buttons
+        x, y = self.settings["widget_pos"] or (screen.width - WIDGET_SIZE[0] - 24, screen.height - WIDGET_SIZE[1] - 72)
+        widget = webview.create_window(
+            WIDGET_TITLE,
+            url=str(UI_DIR / "widget.html"),
+            js_api=Api(self),
+            width=WIDGET_SIZE[0],
+            height=WIDGET_SIZE[1],
+            min_size=WIDGET_SIZE,
+            x=x,
+            y=y,
+            resizable=False,
+            frameless=True,
+            easy_drag=False,
+            shadow=False,
+            transparent=True,
+            on_top=self.settings["widget_pinned"],
+        )
+        widget.events.closing += self._on_widget_closing
+        widget.events.loaded += self._on_widget_loaded
+        return widget
+
+    def toggle_widget(self) -> None:
+        opening = not self.settings["widget_open"]
+        if opening:
+            self.settings["widget_open"] = True
+            if self.widget is None:
+                self.widget = self._create_widget()  # the glass and the on-screen check follow when it has loaded
+            else:
+                self.widget.show()
+                keep_on_screen(self._widget_hwnd())
+        else:
+            self._remember_widget_pos()
+            self.settings["widget_open"] = False
+            self.widget.hide()
+        settings_store.save(self.settings)
+        self._state_changed.set()
+
+    def set_widget_pinned(self, pinned: bool) -> None:
+        self.settings["widget_pinned"] = pinned
+        settings_store.save(self.settings)
+        self.widget.on_top = pinned
+        self._state_changed.set()
+
+    def _widget_hwnd(self) -> int:
+        return self.widget.native.Handle.ToInt64()
+
+    def _on_widget_loaded(self) -> None:
+        # Only once the page is up: touching the window earlier makes WebView2 fail to start.
+        make_glass(self._widget_hwnd(), visible=self.settings["widget_open"])
+        keep_on_screen(self._widget_hwnd())
+
+    def _on_widget_closing(self):
+        if self.quitting:
+            return True
+        if self.settings["widget_open"]:  # Alt+F4 on the widget only hides it
+            self.toggle_widget()
+        return False
+
+    def _remember_widget_pos(self) -> None:
+        """Polled from the stats loop too, so the place survives a shutdown that never calls quit()."""
+        if not self.settings["widget_open"] or self.widget is None or self.widget.native is None:
+            return
+        pos = [self.widget.x, self.widget.y]
+        if pos != self.settings["widget_pos"]:
+            self.settings["widget_pos"] = pos
+            settings_store.save(self.settings)
 
     # ---- stats ----
 
@@ -190,6 +276,7 @@ class DeskApp:
             self.stats.save_if_due()
         self._state_changed.set()
         self._ensure_tray_icon()
+        self._remember_widget_pos()
 
     def _ensure_tray_icon(self) -> None:
         """Windows sometimes drops the tray icon (e.g. after sleep or a display change) without telling us."""
@@ -232,7 +319,8 @@ class DeskApp:
     def full_state(self) -> dict:
         with self._stats_lock:
             stats, runs = self.stats.summary(7), self.stats.runs()
-        return {"desk": self.desk.state(), "pad": self.pad.state(), "stats": stats, "runs": runs}
+        widget = {"open": self.settings["widget_open"], "pinned": self.settings["widget_pinned"]}
+        return {"desk": self.desk.state(), "pad": self.pad.state(), "stats": stats, "runs": runs, "widget": widget}
 
     def _on_state(self, _state: dict) -> None:
         self._state_changed.set()
@@ -243,10 +331,14 @@ class DeskApp:
             self._state_changed.clear()
             try:
                 state = self.full_state()
-                try:
-                    self.window.evaluate_js(f"window.deskUpdate && window.deskUpdate({json.dumps(state)})")
-                except Exception:
-                    log.debug("push failed", exc_info=True)
+                targets = [(self.window, "deskUpdate")]
+                if state["widget"]["open"] and self.widget:
+                    targets.append((self.widget, "widgetUpdate"))
+                for window, fn in targets:
+                    try:
+                        window.evaluate_js(f"window.{fn} && window.{fn}({json.dumps(state)})")
+                    except Exception:
+                        log.debug("push failed", exc_info=True)
                 self._update_tray(state)
             except Exception:
                 log.exception("state push failed")
@@ -338,6 +430,41 @@ def set_window_icon(title: str) -> None:
         hicon = user32.LoadImageW(None, str(ICON_ICO), IMAGE_ICON, size, size, LR_LOADFROMFILE)
         if hicon:
             user32.SendMessageW(hwnd, WM_SETICON, which, hicon)
+
+
+class _AccentPolicy(ctypes.Structure):
+    _fields_ = [("state", ctypes.c_int), ("flags", ctypes.c_int), ("color", ctypes.c_uint), ("animation", ctypes.c_int)]
+
+
+class _CompositionData(ctypes.Structure):
+    _fields_ = [("attribute", ctypes.c_int), ("data", ctypes.c_void_p), ("size", ctypes.c_size_t)]
+
+
+def make_glass(hwnd: int, visible: bool) -> None:
+    """Widget window: Windows blurs what is behind it (the page draws the rest), round corners, no taskbar button."""
+    user32, dwm = ctypes.windll.user32, ctypes.windll.dwmapi
+    handle = ctypes.c_void_p(hwnd)
+    # A tool window has no taskbar button and stays out of Alt+Tab; the style only takes effect while hidden.
+    GWL_EXSTYLE, WS_EX_TOOLWINDOW, SW_HIDE, SW_SHOWNA = -20, 0x80, 0, 8
+    user32.ShowWindow(handle, SW_HIDE)
+    user32.SetWindowLongW(handle, GWL_EXSTYLE, user32.GetWindowLongW(handle, GWL_EXSTYLE) | WS_EX_TOOLWINDOW)
+    # Acrylic blur behind the window, tinted with the canvas colour #07080a (the value is alpha, blue, green, red).
+    accent = _AccentPolicy(4, 0, GLASS_TINT, 0)  # ACCENT_ENABLE_ACRYLICBLURBEHIND
+    data = _CompositionData(19, ctypes.addressof(accent), ctypes.sizeof(accent))  # WCA_ACCENT_POLICY
+    user32.SetWindowCompositionAttribute(handle, ctypes.byref(data))
+    corner = ctypes.c_int(2)  # DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND (Windows 11)
+    dwm.DwmSetWindowAttribute(handle, 33, ctypes.byref(corner), ctypes.sizeof(corner))
+    if visible:
+        user32.ShowWindow(handle, SW_SHOWNA)
+
+
+def keep_on_screen(hwnd: int) -> None:
+    """Bring the widget back if its remembered place is on a monitor that is gone."""
+    user32 = ctypes.windll.user32
+    handle = ctypes.c_void_p(hwnd)
+    user32.MonitorFromWindow.restype = ctypes.c_void_p
+    if not user32.MonitorFromWindow(handle, 0):  # MONITOR_DEFAULTTONULL: not on any monitor
+        user32.SetWindowPos(handle, None, 80, 80, 0, 0, 0x0001 | 0x0004 | 0x0010)  # NOSIZE | NOZORDER | NOACTIVATE
 
 
 def already_running() -> bool:
